@@ -1,0 +1,134 @@
+name: Compiler et publier MécaVision
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency: { group: build, cancel-in-progress: true }
+env:
+  VERSION: "2.0.0"
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - name: Préparer le projet Android
+        working-directory: mobile
+        run: |
+          rm -rf www && cp -r ../web/app www
+          npm install --no-audit --no-fund
+          npx cap add android
+          npx capacitor-assets generate --android --iconBackgroundColor '#161e27' --splashBackgroundColor '#161e27'
+          M=android/app/src/main/AndroidManifest.xml
+          grep -q 'xmlns:tools' $M || sed -i 's#<manifest xmlns:android="http://schemas.android.com/apk/res/android"#<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools"#' $M
+          sed -i 's#</manifest>#  <uses-permission android:name="android.permission.CAMERA" />\n  <uses-permission android:name="android.permission.RECORD_AUDIO" />\n  <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />\n  <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" tools:node="replace" />\n  <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" tools:node="replace" />\n  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n  <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />\n  <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />\n</manifest>#' $M
+          npx cap sync android
+      - name: Compiler l’APK
+        working-directory: mobile/android
+        env:
+          KS: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          if [ -n "$KS" ]; then
+            echo "$KS" | base64 -d > release.jks
+            ./gradlew assembleRelease
+            $ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -1)/apksigner sign --ks release.jks --ks-pass env:KS_PASS --out ../../MecaVision-Android.apk app/build/outputs/apk/release/app-release-unsigned.apk
+          else
+            ./gradlew assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk ../../MecaVision-Android.apk
+          fi
+      - uses: actions/upload-artifact@v4
+        with: { name: android, path: MecaVision-Android.apk }
+
+  ios:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - name: Préparer le projet iPhone
+        working-directory: mobile
+        run: |
+          rm -rf www && cp -r ../web/app www
+          npm install --no-audit --no-fund
+          npx cap add ios
+          npx capacitor-assets generate --ios --iconBackgroundColor '#161e27' --splashBackgroundColor '#161e27'
+          P=ios/App/App/Info.plist
+          /usr/libexec/PlistBuddy -c "Add :NSBluetoothAlwaysUsageDescription string 'MécaVision se connecte à votre adaptateur OBD2 Bluetooth.'" $P
+          /usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string 'MécaVision photographie le moteur et les pièces.'" $P
+          /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string 'MécaVision écoute les bruits suspects du véhicule.'" $P
+          /usr/libexec/PlistBuddy -c "Add :NSLocationWhenInUseUsageDescription string 'MécaVision trouve les vendeurs de pièces les plus proches.'" $P
+          npx cap sync ios
+      - name: Compiler l’application iPhone (non signée)
+        working-directory: mobile/ios/App
+        run: |
+          xcodebuild -workspace App.xcworkspace -scheme App -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+          mkdir -p Payload && cp -R build/Build/Products/Release-iphoneos/App.app Payload/
+          zip -qry ../../../MecaVision-iOS-non-signe.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with: { name: ios, path: MecaVision-iOS-non-signe.ipa }
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - name: Compiler le programme Windows
+        working-directory: desktop
+        shell: bash
+        run: |
+          rm -rf app && cp -r ../web/app app
+          npm install --no-audit --no-fund
+          npx electron-builder --win --publish never -c.win.signAndEditExecutable=true
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: desktop/dist/MecaVision-Windows-Setup.exe }
+
+  mac:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - name: Compiler l’application Mac
+        working-directory: desktop
+        run: |
+          rm -rf app && cp -r ../web/app app
+          npm install --no-audit --no-fund
+          npx electron-builder --mac --publish never
+      - uses: actions/upload-artifact@v4
+        with: { name: mac, path: desktop/dist/MecaVision-Mac.dmg }
+
+  publier:
+    needs: [android, ios, windows, mac]
+    if: always()
+    runs-on: ubuntu-latest
+    environment: { name: github-pages, url: "${{ steps.deploy.outputs.page_url }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: out, merge-multiple: true }
+      - name: Publier les fichiers à télécharger
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSION }}
+          name: MécaVision ${{ env.VERSION }}
+          make_latest: true
+          files: out/*
+          body: |
+            MécaVision ${{ env.VERSION }} : diagnostic OBD2, espaces propriétaire, mécanicien, garage et vendeur de pièces.
+            Site de téléchargement : https://gorane675-ship-it.github.io/mecavision/
+      - uses: actions/configure-pages@v5
+        with: { enablement: true }
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: web }
+      - id: deploy
+        uses: actions/deploy-pages@v4
