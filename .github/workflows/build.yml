@@ -49,7 +49,7 @@ jobs:
         with: { name: android, path: MecaVision-Android.apk }
 
   ios:
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -93,7 +93,7 @@ jobs:
         with: { name: windows, path: desktop/dist/MecaVision-Windows-Setup.exe }
 
   mac:
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
