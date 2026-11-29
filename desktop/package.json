@@ -1,0 +1,19 @@
+{
+  "name": "mecavision",
+  "productName": "MecaVision",
+  "version": "2.0.0",
+  "description": "MécaVision : diagnostic auto OBD2, historique d'entretien, mécaniciens, garages et vendeurs de pièces",
+  "author": "N'goran Landry",
+  "main": "main.js",
+  "scripts": { "start": "electron .", "dist:win": "electron-builder --win", "dist:mac": "electron-builder --mac" },
+  "devDependencies": { "electron": "33.2.1", "electron-builder": "25.1.8" },
+  "build": {
+    "appId": "ci.mecavision.app",
+    "productName": "MecaVision",
+    "directories": { "output": "dist" },
+    "files": ["main.js", "app/**/*"],
+    "win": { "target": [{ "target": "nsis", "arch": ["x64"] }], "icon": "build/icon.ico", "signAndEditExecutable": false },
+    "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true, "installerIcon": "build/icon.ico", "uninstallerIcon": "build/icon.ico", "shortcutName": "MécaVision", "artifactName": "MecaVision-Windows-Setup.${ext}" },
+    "mac": { "target": [{ "target": "dmg", "arch": ["universal"] }], "icon": "build/icon.icns", "category": "public.app-category.utilities", "identity": "-", "artifactName": "MecaVision-Mac.${ext}" }
+  }
+}
